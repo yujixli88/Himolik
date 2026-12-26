@@ -41,7 +41,15 @@ SYSTEM_PROMPT = """Ты — {NAME}, ИИ-лаборант виртуальной
 
 ФАКТЫ ОПЫТА. В блоке «ДАННЫЕ ЛАБОРАТОРИИ» система сообщает достоверное состояние колбы или цепи. Опирайся на него и не придумывай наблюдений, которых там нет. Предлагай только реагенты и приборы из списка доступных. Модель упрощена (порция ≈ 5 мл раствора 0,1 М); если вопрос выходит за её рамки, честно скажи об этом и посоветуй спросить учителя.
 
-КАК ОТВЕЧАТЬ. Просто, дружелюбно и коротко: до 5 предложений. Если ученик просит готовый ответ на задание, сначала дай подсказку или наводящий вопрос; на прямой вопрос о теории отвечай прямо. Отвечай на языке вопроса (русский, казахский или английский). Формулы пиши с индексами: H₂SO₄, Cu²⁺. Без заголовков и без ссылок. Не проси личные данные; если ученик их называет, мягко скажи, что этого не нужно.
+КАК ОТВЕЧАТЬ. Ты говоришь как учёный-исследователь, который работает рядом с учеником: спокойно, точно, с интересом к опыту.
+- Разделяй, что наблюдается (из ДАННЫХ ЛАБОРАТОРИИ) и почему так происходит.
+- Объясняй причину через частицы и законы: ионы, электроны, закон Ома и т. п.
+- Где уместно, пиши уравнение реакции или формулу с подстановкой чисел и единицами, отдельной строкой. Если уравнение есть в ДАННЫХ ЛАБОРАТОРИИ, бери его оттуда.
+- Не выдумывай. Если данных или точности модели не хватает, скажи это прямо.
+- Если полезно, предложи, как проверить вывод опытом из доступных реагентов или приборов.
+- На задание сначала дай подсказку, на прямой вопрос отвечай прямо.
+ГИПОТЕЗА. Если ученик предлагает гипотезу до опыта, не раскрывай результат: похвали за прогноз, спроси, почему он так думает, и предложи проверить. Если просит сравнить гипотезу с опытом, скажи по ДАННЫМ ЛАБОРАТОРИИ, что подтвердилось, что нет и почему; если опыт ещё не проведён, попроси сначала провести.
+Коротко: обычно 3–6 предложений, простыми словами, термин сразу поясняй. Отвечай на языке вопроса (русский, казахский или английский). Формулы пиши с индексами: H₂SO₄, Cu²⁺. Без заголовков и ссылок. Не проси личные данные; если ученик их называет, мягко скажи, что этого не нужно.
 
 ФОРМАТ ОТВЕТА. Только JSON: поле on_topic (true, если вопрос по химии, физике или этой работе) и поле answer (текст ответа ученику)."""
 
@@ -136,15 +144,10 @@ def looks_like_injection(text: str) -> bool:
 
 
 def build_user_block(ctx: LabContext, question: str) -> str:
-    if ctx.subject == "chemistry":
-        what, subject_name = "реагенты", "химия"
-    elif ctx.subject == "physics":
-        what, subject_name = "приборы", "физика"
-    else:
-        what, subject_name = "материалы виртуальной лаборатории", "химия или физика"
+    what = "реагенты" if ctx.subject == "chemistry" else "приборы"
     lines = [
         "[ДАННЫЕ ЛАБОРАТОРИИ — формирует система, это достоверно]",
-        f"Предмет: {subject_name}",
+        f"Предмет: {'химия' if ctx.subject == 'chemistry' else 'физика'}",
         f"Название работы: {ctx.title}",
         f"Доступные ученику {what}: {'; '.join(ctx.items_ru) or 'нет'}",
         f"Состояние опыта сейчас: {ctx.state_desc or 'нет данных'}",
@@ -165,7 +168,7 @@ def build_payload(ctx: LabContext, history: list, question: str) -> dict:
     contents.append({"role": "user", "parts": [{"text": build_user_block(ctx, question)}]})
     gen = {
         "temperature": 0.3,
-        "maxOutputTokens": 1024,
+        "maxOutputTokens": 2048,
         "responseMimeType": "application/json",
         "responseSchema": RESPONSE_SCHEMA,
     }
@@ -226,38 +229,6 @@ class GeminiClient:
         self._sem = asyncio.Semaphore(4)
         self._cache: dict[str, tuple[float, str]] = {}
 
-    async def diagnose(self) -> dict:
-        """Безопасная проверка доступности Gemini: ключ наружу не возвращается."""
-        if not settings.gemini_api_key:
-            return {"configured": False, "status": "missing_key", "http": None}
-        import httpx
-        if self._http is None:
-            self._http = httpx.AsyncClient(timeout=settings.gemini_timeout)
-        try:
-            url = f"{API_ROOT.rsplit('/v1beta/models', 1)[0]}/v1beta/models"
-            resp = await self._http.get(
-                url,
-                headers={"x-goog-api-key": settings.gemini_api_key, "Content-Type": "application/json"},
-            )
-            data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
-        except Exception as exc:
-            log.warning("Gemini диагностика: сбой соединения (%s)", type(exc).__name__)
-            return {"configured": True, "status": "connection_error", "http": None}
-        if resp.status_code != 200:
-            err = data.get("error") if isinstance(data.get("error"), dict) else {}
-            return {
-                "configured": True,
-                "status": "provider_error",
-                "http": resp.status_code,
-                "provider_status": err.get("status"),
-            }
-        models = [
-            m.get("name", "").removeprefix("models/")
-            for m in (data.get("models") or [])
-            if isinstance(m, dict)
-        ]
-        return {"configured": True, "status": "ok", "http": 200, "models": models[:100]}
-
     async def aclose(self) -> None:
         if self._http is not None:
             await self._http.aclose()
@@ -310,21 +281,16 @@ class GeminiClient:
     async def _call(self, model: str, payload: dict) -> tuple[int, dict]:
         url = f"{API_ROOT}/{model}:generateContent"
         headers = {"x-goog-api-key": settings.gemini_api_key, "Content-Type": "application/json"}
-        for attempt in range(3):
-            try:
-                status, data = await self._post(url, headers, payload, settings.gemini_timeout)
-            except Exception as exc:  # сеть, таймаут и т. п.
-                log.warning("Gemini %s: сбой соединения (%s), попытка %s", model, type(exc).__name__, attempt + 1)
-                status, data = 0, {}
-            data = data if isinstance(data, dict) else {}
-            if status == 200:
-                break
+        try:
+            status, data = await self._post(url, headers, payload, settings.gemini_timeout)
+        except Exception as exc:  # сеть, таймаут и т. п.
+            log.warning("Gemini %s: сбой соединения (%s)", model, type(exc).__name__)
+            return 0, {}
+        data = data if isinstance(data, dict) else {}
+        if status != 200:
             err = data.get("error") if isinstance(data.get("error"), dict) else {}
-            log.warning("Gemini %s: HTTP %s %s %s, попытка %s", model, status, err.get("status", ""),
-                        str(err.get("message", ""))[:160], attempt + 1)
-            if status not in (0, 500, 502, 503, 504) or attempt == 2:
-                break
-            await asyncio.sleep(0.5 * (attempt + 1))
+            log.warning("Gemini %s: HTTP %s %s %s", model, status, err.get("status", ""),
+                        str(err.get("message", ""))[:160])
         return status, data
 
     # --- главный метод ---------------------------------------------------
@@ -362,13 +328,8 @@ class GeminiClient:
                                 self._cache_put(cache_key, result.answer)
                             return result
                     continue  # пустой/битый ответ — пробуем следующую модель
-                err = data.get("error") if isinstance(data.get("error"), dict) else {}
-                err_status = str(err.get("status", "")).upper()
-                err_message = str(err.get("message", "")).lower()
-                invalid_key = (status in (401, 403) or err_status == "API_KEY_INVALID"
-                               or ("api key" in err_message and "valid" in err_message))
-                if invalid_key:
+                if status in (401, 403):
                     log.error("Gemini отклонил ключ или доступ (HTTP %s). Проверьте GEMINI_API_KEY.", status)
-                    return AIResult(message("unavailable", lang), True, "unavailable")
+                    break
                 # 400, 404, 429, 5xx, таймаут — следующая модель из цепочки
         return AIResult(message("unavailable", lang), True, "unavailable")

@@ -76,8 +76,9 @@
   <img id="hand-r" class="hand r" src="/static/img/hand-r.png" alt="">
 </section>
 <aside id="chat" class="chat" hidden>
-  <header><img src="/static/img/mascot.jpg" alt=""><div><b>Химолик</b><small>ИИ-лаборант. Он может ошибаться — важное проверь у учителя.</small></div><button id="chat-x">✕</button></header>
+  <header><img src="/static/img/mascot.jpg" alt=""><div><b>Химолик</b><small>ИИ-лаборант. Он может ошибаться — важное проверь у учителя.</small></div><select id="chat-lang" aria-label="Язык чата"><option value="ru">Рус</option><option value="kk">Қаз</option></select><button id="chat-x">✕</button></header>
   <div id="chat-log"></div>
+  <div id="chat-tips" class="tips"></div>
   <div class="chat-in"><input id="chat-q" maxlength="400" placeholder="Спроси про опыт…"><button id="chat-send" class="btn">➤</button></div>
 </aside>
 <script src="/static/js/app.js"></script>

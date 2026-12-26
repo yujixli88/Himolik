@@ -381,6 +381,15 @@ def available_events(subject: str, items) -> list[str]:
 
 
 def describe_ru(subject: str, ev: dict) -> str:
+    """Описание опыта для ИИ плюс уравнения того, что сейчас наблюдается."""
+    text = _describe_state_ru(subject, ev)
+    eqs = [catalog.EVENTS[e]["eq"] for e in sorted(ev["obs"]) if catalog.EVENTS.get(e, {}).get("eq")]
+    if eqs:
+        text += " Уравнения и формулы: " + "; ".join(dict.fromkeys(eqs)) + "."
+    return text
+
+
+def _describe_state_ru(subject: str, ev: dict) -> str:
     """Описание текущего опыта для ИИ-лаборанта (по-русски, только факты симулятора)."""
     view = ev["view"]
     if subject == "chemistry":
